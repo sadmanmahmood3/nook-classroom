@@ -404,6 +404,8 @@ function remove(lk){
 }
 function hear(bytes,lk){
   let o;try{o=JSON.parse(dec.decode(bytes))}catch(e){return}
+  if(o?.k=='hi'&&!lk&&typeof o.id=='string')return stranger(o.id);
+  if(lk&&!byId.has(lk.identity))heal();
   const p=lk&&byId.get(lk.identity);if(!p||!o||p==me)return;
   if(o.k=='chat'&&typeof o.v=='string')return post(p,o.v.slice(0,140));
   if(o.k=='hi'){if(me==teacher){sendBoard(p.id);sendPos(true,p.id)}return}
@@ -413,6 +415,22 @@ function hear(bytes,lk){
   if(o.k=='pen'){let m=marks.find(m=>m.id==o.id);if(!m){m={t:'pen',id:o.id,c:o.c,w:o.w,p:[]};marks.push(m)}m.p.push(...o.p);gotBoard=true;drawBoard()}
   if(o.k=='board'){if(o.i==0)parts=[];parts[o.i]=o.d;if(o.i==o.n-1&&parts.length==o.n){try{const b=JSON.parse(parts.join(''));marks=b.marks;white=b.white;gotBoard=true;drawBoard()}catch(e){}}}
 }
+/* Safety net. The "someone joined" signals can get lost on a real network, so once a second
+   compare who is drawn in the room with who is really connected, and repair any difference. */
+let healAt=0,seatAt=0;
+function heal(){
+  if(!room||!me||room.state!='connected')return;const real=room.remoteParticipants,t=performance.now();
+  for(const p of [...byId.values()])if(p!=me&&real.get(p.id)!=p.lk)remove(p.lk);
+  for(const lk of real.values()){
+    if(!byId.has(lk.identity)){add(lk);if(me==teacher){sendBoard(lk.identity);sendPos(true,lk.identity)}}
+    const p=byId.get(lk.identity);sync(lk);checkSeat(lk);if(p.up!=(lk.attributes?.hand=='1'))hands(lk);
+    p.since??=t;if(p!=teacher&&!p.ready&&t-p.since>1500){const used=new Set(people.map(x=>x.seat)),i=seats.findIndex((_,i)=>!used.has(i));if(i>=0)sitAt(p,i)}
+  }
+  if(me!=teacher&&room.localParticipant.attributes?.seat!=String(me.seat)&&t-seatAt>3000){seatAt=t;room.localParticipant.setAttributes({seat:String(me.seat)}).catch(()=>{})}
+}
+setInterval(heal,1000);document.addEventListener('visibilitychange',heal);
+/* someone we have never heard of is talking to us: ask the server for a fresh list */
+function stranger(id){if(!room||room.state!='connected'||room.remoteParticipants.has(id)||performance.now()-healAt<15000)return;healAt=performance.now();console.warn('refreshing the attendance list');room.simulateScenario('signal-reconnect').catch(()=>{})}
 let parts=[],gotBoard=false,sent={x:9,z:9,r:9},moving=false,posAt=0;
 function sendPos(force,to){const q=me.g.position,o={k:'pos',x:+q.x.toFixed(2),z:+q.z.toFixed(2),r:+me.g.rotation.y.toFixed(2)};
   const ch=o.x!=sent.x||o.z!=sent.z||o.r!=sent.r;if(ch||force){send(o,!!force,to);if(!to){sent=o;moving=ch}}else if(moving){moving=false;send(o,true)}}
@@ -526,7 +544,7 @@ async function enter(d){
   $('strip').replaceChildren();add(r.localParticipant);[...r.remoteParticipants.values()].forEach(add);
   const t=me==teacher;if(!t)takeSeat();else sendBoard();
   $('join').hidden=true;$('ui').hidden=false;$('write').hidden=$('share').hidden=$('invite').hidden=!t;pad.hidden=!t;$('wait').hidden=!!teacher;setView(t?'eyes':'seat');
-  if(!t){const ask=n=>{if(room==r&&!gotBoard&&n){send({k:'hi'});setTimeout(ask,2500,n-1)}};ask(4)}
+  if(!t){const ask=n=>{if(room==r&&!gotBoard&&n){send({k:'hi',id:r.localParticipant.identity});setTimeout(ask,2500,n-1)}};ask(8)}
   r.startAudio().catch(()=>{});$('sound').hidden=r.canPlaybackAudio;
   toast(t?matchMedia('(pointer:coarse)').matches?'Use the round pad to walk. Drag to look around. Tap the board to write.':'W A S D to walk. Drag the mouse or use the left and right arrows to turn. Turn around and click the board to write.':'You have a seat. Drag to look around. Press Hand to ask a question.',7000);
 }
