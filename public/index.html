@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Nook classroom</title>
+<meta name="description" content="A live 3D classroom in your browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+Da+2:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light;--ink:#12292e;--paper:#fffaf0;--teal:#1d6a73;--gold:#ffbe2e;--red:#d63a2f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#e9d9b4;color:var(--ink);font:500 16px/1.35 "Baloo Da 2",system-ui,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+[hidden]{display:none!important}
+#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<canvas id="gl" aria-label="3D classroom"></canvas>
+
+<style>
+#strip{position:fixed;top:0;left:0;right:0;display:flex;gap:8px;padding:10px 12px;overflow-x:auto;scrollbar-width:none}
+.tile{flex:none;position:relative;width:112px;height:80px;border-radius:12px;overflow:hidden;background:var(--teal);box-shadow:0 0 0 3px var(--paper)}
+.tile:first-child{margin-left:auto}.tile:last-child{margin-right:auto}
+.tile.talk{box-shadow:0 0 0 4px var(--gold)}
+.tile canvas,.tile video{width:100%;height:100%;object-fit:cover;display:block}
+.tile video.self{transform:scaleX(-1)}
+.tile.mute::after{content:'';position:absolute;right:4px;bottom:4px;width:22px;height:21px;border-radius:7px;background:var(--red) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3M4 3l16 18'/%3E%3C/svg%3E") center/15px no-repeat}
+.tile.mute span{max-width:calc(100% - 34px)!important}
+.tile span{position:absolute;left:4px;bottom:4px;max-width:104px;padding:0 7px;border-radius:7px;background:var(--ink);color:#fff;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile b{position:absolute;right:4px;top:4px;padding:3px;border-radius:7px;background:var(--gold);line-height:0}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tile svg.i{width:16px;height:16px}
+#hands{position:fixed;right:12px;top:112px;width:210px;background:var(--paper);border-radius:14px;padding:10px 12px}
+#hands p{margin:0 0 6px;font-weight:700}
+#hands button{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:44px;margin-top:4px;padding:0 10px;border-radius:10px;background:var(--gold)}
+#hands small{font-size:13px}
+.say{position:fixed;left:0;top:0;max-width:230px;padding:7px 12px;border-radius:14px;background:#fff;pointer-events:none;font-size:15px}
+#toast{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);width:max-content;max-width:min(460px,calc(100% - 32px));padding:9px 16px;border-radius:12px;background:var(--ink);color:#fff;text-align:center;pointer-events:none}
+#bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:4px;padding:6px;border-radius:18px;background:var(--ink);color:#fff;max-width:calc(100% - 12px)}
+#bar button{display:grid;justify-items:center;gap:1px;width:74px;padding:7px 2px 4px;border-radius:13px;background:none;color:#fff;font-size:13px;flex:0 1 auto}
+#bar button:hover{background:#29464d}
+#bar button[aria-pressed=true]{background:var(--gold);color:var(--ink)}
+#bar #leave{background:var(--red)}
+#pad{position:fixed;left:18px;bottom:112px;width:112px;height:112px;border-radius:50%;background:#12292e66;touch-action:none}
+#pad i{position:absolute;left:32px;top:32px;width:48px;height:48px;border-radius:50%;background:var(--paper)}
+@media(pointer:fine){#pad{display:none}}
+@media(max-width:560px){.tile{width:88px;height:64px}.tile span{max-width:80px}#hands{top:92px;width:180px}#bar button{width:56px}}
+</style>
+<div id="ui" hidden>
+  <div id="strip" aria-label="People in class"></div>
+  <div id="hands" hidden><p>Hands up</p><div id="hl"></div></div>
+  <div id="says"></div>
+  <div id="wait" hidden>Waiting for the teacher to come in</div>
+  <button id="sound" hidden>Click to turn on class sound</button>
+  <div id="pad" aria-hidden="true"><i></i></div>
+  <div id="bar">
+    <button id="mic" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Mic off</span></button>
+    <button id="cam" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 11 6-4v10l-6-4"/></svg><span>Cam off</span></button>
+    <button id="hand" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-12 5l-3-5a1.5 1.5 0 0 1 2.500-1.500z"/></svg><span>Hand</span></button>
+    <button id="chat" aria-pressed="false" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/></svg><span>Chat</span><em id="un" hidden></em></button>
+    <button id="share" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 13V7M9 10l3-3 3 3"/></svg><span>Share</span></button>
+    <button id="invite"><svg class="i" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></svg><span>Invite</span></button>
+    <button id="write"><svg class="i" viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4"/></svg><span>Board</span></button>
+    <button id="view"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>View</span></button>
+    <button id="leave"><svg class="i" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg><span>Leave</span></button>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+<style>
+#bar button{position:relative}
+#un{position:absolute;right:10px;top:2px;min-width:20px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-style:normal;text-align:center}
+#talk{position:fixed;right:12px;top:112px;bottom:100px;width:300px;display:flex;flex-direction:column;border-radius:16px;background:var(--paper);overflow:hidden}
+#talk header{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 4px 14px;background:var(--teal);color:#fff;font-weight:700}
+#talk header button{min-width:64px;min-height:44px;background:none;color:#fff}
+#log{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
+#log div{align-self:flex-start;max-width:88%;padding:6px 11px;border-radius:12px;background:#ebdfc4}
+#log .mine{align-self:flex-end;background:var(--gold)}
+#log b{display:block;font-size:13px}
+#log p{margin:0;font-size:14px}
+#send{display:flex;gap:6px;padding:8px;border-top:2px solid #ebdfc4}
+#msg{flex:1;height:44px;padding:0 12px;border:2px solid var(--teal);border-radius:11px;background:#fff}
+#send button{min-height:44px;padding:0 14px;border-radius:11px;background:var(--gold);font-weight:700}
+.chatting #hands{right:324px}
+#wait,#sound{position:fixed;left:50%;top:112px;transform:translateX(-50%);padding:9px 16px;border-radius:12px;background:var(--gold);font-weight:700;max-width:calc(100% - 32px)}
+#sound{top:160px;min-height:44px}
+#link{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);width:min(440px,calc(100% - 24px));padding:16px;border-radius:16px;background:var(--paper)}
+#link p{margin:0 0 8px}#link div{display:flex;gap:6px}
+#url{flex:1;height:44px;padding:0 10px;border:2px solid var(--teal);border-radius:11px;background:#fff}
+#link button{min-height:44px;padding:0 14px;border-radius:11px;background:var(--gold);font-weight:700}#link #hide{background:#e8ddc3}
+#bar{width:max-content}
+#big{position:fixed;inset:104px 0 0;display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--ink)}
+#big video{flex:1;min-height:0;width:100%;object-fit:contain}
+#big div{display:flex;justify-content:center;gap:8px}
+#big button{min-height:44px;padding:0 18px;border-radius:11px;background:var(--gold);font-weight:700}
+#big #stop{background:var(--red);color:#fff}
+@media(max-width:560px){#bar{gap:0;padding:4px}#bar button{width:43px;padding:9px 2px}#bar span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#un{right:0}#talk{left:12px;width:auto;top:92px}.chatting #hands{display:none}#big{inset:84px 0 0}}
+</style>
+<section id="talk" aria-label="Class chat" hidden>
+  <header>Class chat<button id="shut">Close</button></header>
+  <div id="log" aria-live="polite"><p>Messages also pop up over the sender’s head. People who join later won’t see earlier ones.</p></div>
+  <form id="send"><input id="msg" maxlength="140" autocomplete="off" aria-label="Message to the class" placeholder="Message the class"><button>Send</button></form>
+</section>
+<div id="link" hidden><p><b>Class link.</b> Anyone with it can join as a student.</p><div><input id="url" readonly aria-label="Class link"><button id="copy">Copy</button><button id="hide">Close</button></div></div>
+<div id="big" hidden><div><button id="small">Back to class</button><button id="stop">Stop sharing</button></div></div>
+
+<style>
+#join{position:fixed;left:max(5vw,16px);top:50%;transform:translateY(-50%);width:min(370px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;padding:24px;border-radius:22px;background:var(--paper)}
+#join h1{margin:0 0 6px;font-size:36px;line-height:1.05}
+#join p{margin:0 0 14px}
+#join label{display:block;font-weight:700}
+.f{width:100%;height:48px;margin:4px 0 14px;padding:0 14px;border:2px solid var(--teal);border-radius:12px;background:#fff}
+.three{display:grid;grid-template-columns:repeat(3,1fr);margin-top:4px;gap:8px;margin-bottom:12px}
+.three button{min-height:46px;border-radius:12px;background:#e8ddc3}
+.three button[aria-pressed=true]{background:var(--teal);color:#fff;font-weight:700}
+#go{width:100%;min-height:52px;border-radius:12px;background:var(--gold);font-weight:700;font-size:18px}
+#err{margin:12px 0 0!important;color:#b3261e;font-weight:700}#go:disabled{opacity:.6}
+#join small{display:block;margin-top:12px;font-size:14px}
+</style>
+<form id="join">
+  <h1>Nook classroom</h1>
+  <p id="lead">Start a class and share the link with your students.</p>
+  <label for="name">Your name</label><input id="name" class="f" maxlength="18" autocomplete="name" placeholder="Name on your tag">
+  <label id="ll">Your character’s hair</label>
+  <div id="looks" class="three" role="group" aria-labelledby="ll"><button type="button" data-l="short">Short</button><button type="button" data-l="long">Long</button><button type="button" data-l="veil">Hijab</button></div>
+  <div id="pwbox"><label for="pw">Teacher password</label><input id="pw" class="f" type="password" autocomplete="current-password"></div>
+  <button id="go">Start class</button>
+  <p id="err" role="alert" hidden></p>
+  <small id="note">Students don’t need a password. They just open the class link.</small>
+</form>
+<style>
+#edit{position:fixed;inset:104px 0 0;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;background:var(--teal)}
+#tools{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#tools button{min-height:44px;min-width:44px;padding:0 13px;border-radius:11px;background:var(--paper)}
+#tools button[aria-pressed=true]{box-shadow:0 0 0 4px var(--gold)}
+#tools #done{background:var(--gold);font-weight:700}
+#wrap{position:relative;width:min(100%,calc((100vh - 240px)*2.667));aspect-ratio:8/3;border:8px solid #9a6233;border-radius:8px}
+#wrap canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#txt{position:absolute;height:44px;width:230px;padding:0 8px;border:2px dashed var(--gold);background:#fff;color:var(--ink)}
+@media(max-width:560px){#edit{inset:84px 0 0}}
+</style>
+<div id="edit" hidden>
+  <div id="tools"></div>
+  <div id="wrap"><input id="txt" aria-label="Text for the board" placeholder="Type, then Enter" maxlength="60" hidden></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), T=window.THREE, TAU=Math.PI*2, rnd=a=>a[Math.random()*a.length|0];
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const HAND='<svg class="i" viewBox="0 0 24 24">'+$('hand').querySelector('svg').innerHTML+'</svg>';
+const K='nook-class',read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let store=read(K,{});const save=()=>write(K,store);
+let code=(new URLSearchParams(location.search).get('c')||'').toLowerCase();
+let toastT;const toast=(m,ms=4500)=>{$('toast').textContent=m;$('toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('toast').hidden=true,ms)};
+
+/* ---------- board: a list of marks drawn on one canvas, used by the 3D board and the editor ---------- */
+const BW=1600,BH=600,board=document.createElement('canvas');board.width=BW;board.height=BH;
+const bx=board.getContext('2d');
+let marks=[], white=false, boardTex;
+const inks=()=>white?['#1c2b33','#1665c1','#d0342c','#1d8a4a']:['#f7f4e8','#9ed8ff','#ffd257','#ffa3a3'];
+function drawBoard(){
+  const K=inks();bx.globalCompositeOperation='source-over';
+  bx.fillStyle=white?'#f8faf9':'#1f4d3d';bx.fillRect(0,0,BW,BH);
+  if(!white){bx.fillStyle='rgba(255,255,255,.035)';for(let i=0;i<9;i++)bx.fillRect(i*190-40,0,90,BH)}
+  bx.lineCap=bx.lineJoin='round';
+  for(const m of marks){
+    if(m.t=='text'){bx.fillStyle=K[m.c];bx.font=`500 ${m.s}px "Baloo Da 2",system-ui,sans-serif`;bx.fillText(m.v,m.x,m.y);continue}
+    bx.strokeStyle=m.c<0?(white?'#f8faf9':'#1f4d3d'):K[m.c];bx.lineWidth=m.w;bx.beginPath();
+    m.p.forEach((q,i)=>i?bx.lineTo(q[0],q[1]):bx.moveTo(q[0],q[1]));if(m.p.length==1)bx.lineTo(m.p[0][0]+.1,m.p[0][1]);bx.stroke();
+  }
+  if(boardTex)boardTex.needsUpdate=true;
+}
+const keep=(all=true)=>{write(K+':board:'+code,{marks,white});if(all)sendBoard()};
+
+/* ---------- 3D set-up ---------- */
+let R;try{R=new T.WebGLRenderer({canvas:$('gl'),antialias:true,powerPreference:'high-performance'})}catch(e){toast('This browser could not start 3D graphics. Try Chrome or Edge with hardware acceleration on.',1e9)}
+if(R){
+const S=new T.Scene();S.background=new T.Color('#f3e6c6');
+const C=new T.PerspectiveCamera(45,1,.05,60);
+let ratio=Math.min(devicePixelRatio||1,1.5);
+const size=()=>{R.setPixelRatio(ratio);R.setSize(innerWidth,innerHeight,false);C.aspect=innerWidth/innerHeight};
+addEventListener('resize',size);size();
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.shadowMap.autoUpdate=false;
+S.add(new T.HemisphereLight('#fff7e4','#b98d5c',2.1));
+const sun=new T.DirectionalLight('#ffe9bd',2.1);sun.position.set(-9,8,3);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-10,right:10,top:10,bottom:-10,far:30});sun.shadow.bias=-.002;S.add(sun);
+const mats={},M=c=>mats[c]||(mats[c]=new T.MeshLambertMaterial({color:c}));
+const box=(w,h,d,c,x,y,z,p=S,cast=true)=>{const m=new T.Mesh(new T.BoxGeometry(w,h,d),typeof c=='string'?M(c):c);m.position.set(x,y,z);m.castShadow=cast;m.receiveShadow=true;p.add(m);return m};
+const paint=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t};
+
+/* room: 14 wide, 14 deep, 4 high; board wall at z=-7 */
+const floorT=paint(512,512,(g,w,h)=>{for(let y=0;y<8;y++)for(let x=-1;x<3;x++){g.fillStyle=['#c98f55','#c1864c','#d09a61','#c68b50'][(x*3+y*5+8)%4];g.fillRect(x*256+(y%2)*128,y*64,255,63)}});
+floorT.wrapS=floorT.wrapT=T.RepeatWrapping;floorT.repeat.set(4,4);
+const floor=new T.Mesh(new T.PlaneGeometry(14,14),new T.MeshLambertMaterial({map:floorT}));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;S.add(floor);
+const ceil=new T.Mesh(new T.PlaneGeometry(14,14),new T.MeshBasicMaterial({color:'#fbf3df'}));ceil.rotation.x=Math.PI/2;ceil.position.y=4;S.add(ceil);
+for(const [w,x,z,ry] of [[14,0,-7,0],[14,0,7,Math.PI],[14,-7,0,Math.PI/2],[14,7,0,-Math.PI/2]]){
+  const g=new T.Group();g.position.set(x,0,z);g.rotation.y=ry;S.add(g);
+  for(const [h,y,c,d] of [[2.8,2.6,'#f6e7bf',0],[1.2,.6,'#2b7f88',.01],[.07,1.22,'#fff6df',.03],[.14,.07,'#1c5a62',.03]]){
+    const m=new T.Mesh(new T.PlaneGeometry(w,h),M(c));m.position.set(0,y,d);g.add(m)}
+}
+/* windows and the light they throw */
+const sky=new T.MeshBasicMaterial({map:paint(256,256,(g,w,h)=>{const q=g.createLinearGradient(0,0,0,h);q.addColorStop(0,'#7cc7ee');q.addColorStop(1,'#e2f5f4');g.fillStyle=q;g.fillRect(0,0,w,h);
+  g.fillStyle='#fff';for(const [x,y,r] of [[60,70,20],[85,62,28],[115,72,20],[190,110,16],[210,104,22]]){g.beginPath();g.arc(x,y,r,0,TAU);g.fill()}
+  g.fillStyle='#4f9a52';for(let i=0;i<9;i++){g.beginPath();g.arc(i*34,246,34,0,TAU);g.fill()}g.fillStyle='#38813f';for(let i=0;i<7;i++){g.beginPath();g.arc(i*46+12,262,34,0,TAU);g.fill()}})});
+const patch=new T.MeshBasicMaterial({color:'#ffe9a8',transparent:true,opacity:.26,depthWrite:false});
+for(const z of [-3.4,.4,4.2]){
+  const w=new T.Mesh(new T.PlaneGeometry(2.3,1.6),sky);w.rotation.y=Math.PI/2;w.position.set(-6.96,2.3,z);S.add(w);
+  for(const k of [-1.15,0,1.15])box(.08,1.7,.08,'#8a5429',-6.93,2.3,z+k,S,false);
+  for(const y of [1.47,2.3,3.13])box(.08,.08,2.38,'#8a5429',-6.93,y,z,S,false);
+  box(.24,.06,2.6,'#fff6df',-6.88,1.42,z,S,false);
+  const sh=new T.Shape([[-6.3,0],[-3.4,-.7],[-3.4,1.5],[-6.3,2.2]].map(p=>new T.Vector2(p[0],-(p[1]+z-1))));
+  const p=new T.Mesh(new T.ShapeGeometry(sh),patch);p.rotation.x=-Math.PI/2;p.position.y=.012;S.add(p);
+}
+/* door, notice board */
+box(.08,2.5,1.2,'#8a5429',6.95,1.25,-4.6,S,false);box(.1,2.3,1,'#b06f38',6.93,1.18,-4.6,S,false);box(.12,.08,.14,'#ffcf5a',6.88,1.15,-4.2,S,false);
+box(.06,1.3,2.6,'#8a5429',6.95,2.2,1.4,S,false);box(.08,1.16,2.46,'#d9a766',6.94,2.2,1.4,S,false);
+[['#fff',.5,.8,.6,.75],['#ffbe2e',1.2,2.5,.5,.42],['#e8604c',1.25,1.85,.45,.55],['#7cc7ee',2,2.4,.7,.5],['#fff',2.1,1.85,.5,.4]].forEach(([c,z,y,w,h])=>box(.02,h,w,c,6.89,y<1?2.25:y,z,S,false));
+/* platform, table, board */
+box(14,.18,2.8,'#a9693a',0,.09,-5.6);box(14,.03,.06,'#ffcf5a',0,.18,-4.2,S,false);
+box(1.9,.08,.8,'#8a5429',4.1,1,-5.2);box(1.8,.75,.05,'#a9693a',4.1,.6,-4.86);for(const x of[3.25,4.95])box(.08,.8,.7,'#8a5429',x,.58,-5.2);
+box(.42,.07,.3,'#d63a2f',3.8,1.08,-5.2);box(.38,.06,.27,'#fff',3.82,1.14,-5.2);box(.4,.06,.28,'#1d6a73',3.8,1.2,-5.2);
+box(6.7,2.7,.08,'#8a5429',-.6,2.05,-6.95,S,false);box(6.4,.06,.18,'#8a5429',-.6,.74,-6.85,S,false);
+boardTex=new T.CanvasTexture(board);boardTex.colorSpace=T.SRGBColorSpace;boardTex.anisotropy=8;
+const slab=new T.Mesh(new T.PlaneGeometry(6.4,2.4),new T.MeshBasicMaterial({map:boardTex}));slab.position.set(-.6,2.05,-6.9);S.add(slab);
+/* projector screen: pulled down over the board only while the teacher shares */
+const proj=new T.Group();proj.position.set(-.6,2.2,-6.8);proj.visible=false;S.add(proj);
+box(5.1,.14,.16,'#6b7476',0,1.45,0,proj,false);box(4.9,2.76,.02,'#12292e',0,0,0,proj,false);box(4.95,.05,.05,'#6b7476',0,-1.4,.01,proj,false);
+const pic=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({color:'#ffffff'}));pic.position.z=.02;proj.add(pic);
+/* clock with the real time */
+const clock=new T.Group();clock.position.set(4.1,2.9,-6.92);S.add(clock);
+{const d=new T.Mesh(new T.CircleGeometry(.36,32),M('#8a5429'));clock.add(d);const f=new T.Mesh(new T.CircleGeometry(.31,32),M('#ffffff'));f.position.z=.01;clock.add(f)}
+const arm=(l,w)=>{const g=new T.Group();g.position.z=.02;const m=new T.Mesh(new T.PlaneGeometry(w,l),M('#12292e'));m.position.y=l/2;g.add(m);clock.add(g);return g};const hr=arm(.16,.04),mn=arm(.25,.025);
+/* fans */
+const fans=[[-3,-1],[3,-1],[-3,4],[3,4]].map(([x,z])=>{box(.05,.5,.05,'#6b7476',x,3.75,z,S,false);const g=new T.Group();g.position.set(x,3.5,z);S.add(g);for(let i=0;i<3;i++){const b=new T.Group();b.rotation.y=i*TAU/3;g.add(b);box(.95,.02,.17,'#f0ede2',.55,0,0,b,false)}box(.24,.1,.24,'#6b7476',0,0,0,g,false);return g});
+/* desks: instanced, so all twelve cost a few draws */
+const seats=[];for(const z of[-.4,2.1,4.6])for(const x of[-4.2,-1.4,1.4,4.2])seats.push([x,z]);
+const inst=(w,h,d,c,x,y,z)=>{const m=new T.InstancedMesh(new T.BoxGeometry(w,h,d),M(c),seats.length),q=new T.Matrix4();seats.forEach((s,i)=>m.setMatrixAt(i,q.makeTranslation(s[0]+x,y,s[1]+z)));m.castShadow=m.receiveShadow=true;m.frustumCulled=false;S.add(m)};
+inst(1.35,.06,.6,'#c98443',0,.8,-.62);inst(1.25,.42,.04,'#a9693a',0,.56,-.88);inst(.06,.78,.5,'#8a5429',-.6,.39,-.62);inst(.06,.78,.5,'#8a5429',.6,.39,-.62);
+inst(.62,.05,.5,'#c98443',0,.46,.05);inst(.62,.4,.05,'#c98443',0,.86,.3);for(const x of[-.26,.26]){inst(.05,1.04,.05,'#8a5429',x,.52,.3);inst(.05,.46,.05,'#8a5429',x,.23,-.16)}
+inst(.3,.03,.22,'#ffffff',.2,.845,-.62);
+
+/* ---------- people ---------- */
+const rr=(w,h,r,y0=-h/2)=>{const s=new T.Shape(),x=-w/2,y=y0;s.moveTo(x+r,y);s.lineTo(x+w-r,y);s.quadraticCurveTo(x+w,y,x+w,y+r);s.lineTo(x+w,y+h-r);s.quadraticCurveTo(x+w,y+h,x+w-r,y+h);s.lineTo(x+r,y+h);s.quadraticCurveTo(x,y+h,x,y+h-r);s.lineTo(x,y+r);s.quadraticCurveTo(x,y,x+r,y);return s};
+const block=(w,h,d,r)=>{const g=new T.ExtrudeGeometry(rr(w-.06,h-.06,r),{depth:d-.06,bevelSize:.03,bevelThickness:.03,bevelSegments:3,curveSegments:8});g.translate(0,0,-d/2+.03);return g};
+const FW=.58,FH=.48,G={head:block(.68,.6,.44,.16),hair:block(.76,.66,.34,.18),fringe:block(.74,.15,.5,.06),veil:block(.8,.8,.42,.24),long:block(.72,.5,.2,.12),
+  body:new T.CylinderGeometry(.2,.27,.58,14),leg:new T.CylinderGeometry(.095,.085,.55,10),arm:new T.CylinderGeometry(.07,.06,.46,10),palm:new T.SphereGeometry(.08,10,8),shoe:new T.BoxGeometry(.17,.09,.28),blob:new T.CircleGeometry(.38,20),
+  face:(()=>{const g=new T.ShapeGeometry(rr(FW,FH,.12),8),p=g.attributes.position,u=g.attributes.uv;for(let i=0;i<p.count;i++)u.setXY(i,p.getX(i)/FW+.5,p.getY(i)/FH+.5);return g})()};
+const blobM=new T.MeshBasicMaterial({color:'#3a200c',transparent:true,opacity:.28,depthWrite:false});
+const people=[];
+function person(o){
+  const p={name:'',skin:'#c98d5e',hair:'#2a1a14',style:'short',shirt:'#d63a2f',level:0,talk:false,up:false,blink:0,sit:false,walk:0,faceKey:'',...o};
+  const g=p.g=new T.Group(),mesh=(geo,c,x,y,z,par=g)=>{const m=new T.Mesh(geo,typeof c=='string'?M(c):c);m.position.set(x,y,z);m.castShadow=!!o.sit;par.add(m);return m};
+  p.blob=mesh(G.blob,blobM,0,.02,0);p.blob.rotation.x=-Math.PI/2;p.blob.castShadow=false;
+  p.legs=[-.11,.11].map(x=>{const l=new T.Group();l.position.set(x,.58,0);g.add(l);mesh(G.leg,'#2c3f57',0,-.27,0,l);mesh(G.shoe,'#1b1b1f',0,-.53,.05,l);return l});
+  mesh(G.body,p.shirt,0,.84,0);
+  p.arms=[-1,1].map(s=>{const a=new T.Group();a.position.set(s*.25,1.07,0);g.add(a);mesh(G.arm,p.shirt,0,-.2,0,a);mesh(G.palm,p.skin,0,-.46,0,a);return a});
+  const h=p.head=new T.Group();h.position.y=1.44;g.add(h);mesh(G.head,p.skin,0,0,0,h);
+  if(p.style=='veil')mesh(G.veil,p.hair,0,-.02,-.05,h);
+  else{mesh(G.hair,p.hair,0,.03,-.1,h);mesh(G.fringe,p.hair,0,.29,0,h);if(p.style=='long')mesh(G.long,p.hair,0,-.36,-.17,h)}
+  p.cv=document.createElement('canvas');p.cv.width=232;p.cv.height=192;p.tex=new T.CanvasTexture(p.cv);p.tex.colorSpace=T.SRGBColorSpace;
+  p.faceM=new T.MeshBasicMaterial({map:p.tex});p.face=mesh(G.face,p.faceM,0,-.03,.228,h);p.face.castShadow=false;
+  const tag=paint(256,64,()=>{});p.tag=new T.Sprite(new T.SpriteMaterial({map:tag,transparent:true}));p.tag.scale.set(.92,.23,1);p.tag.position.y=1.98;g.add(p.tag);
+  p.label=()=>{const c=tag.image,x=c.getContext('2d');x.clearRect(0,0,256,64);x.font='700 34px "Baloo Da 2",system-ui,sans-serif';const w=Math.min(244,x.measureText(p.name).width+34);x.fillStyle=p.me?'#ffbe2e':'#12292e';x.beginPath();x.roundRect(128-w/2,6,w,52,18);x.fill();x.fillStyle=p.me?'#12292e':'#fff';x.textAlign='center';x.textBaseline='middle';x.fillText(p.name,128,34,226);tag.needsUpdate=true};p.label();
+  const t=p.tile=document.createElement('div');t.className='tile';t.append(p.cv,Object.assign(document.createElement('span'),{textContent:p.me?'You':p.name}));const b=document.createElement('b');b.innerHTML=HAND;b.hidden=true;t.append(b);p.badge=b;
+  g.visible=false;S.add(g);people.push(p);return p;
+}
+/* cartoon face: only redrawn when the blink or mouth changes */
+function drawFace(p){
+  const m=Math.round(Math.min(1,p.level)*5),key=p.blink+'|'+m;if(key==p.faceKey)return;p.faceKey=key;
+  const g=p.cv.getContext('2d');g.fillStyle=p.skin;g.fillRect(0,0,232,192);
+  g.fillStyle='rgba(230,80,60,.28)';for(const x of[44,188]){g.beginPath();g.arc(x,122,18,0,TAU);g.fill()}
+  g.fillStyle=g.strokeStyle='#1c1412';g.lineCap='round';g.lineWidth=7;
+  for(const x of[74,158]){g.beginPath();g.moveTo(x-17,54);g.quadraticCurveTo(x,44,x+17,54);g.stroke();
+    if(p.blink){g.beginPath();g.moveTo(x-14,90);g.lineTo(x+14,90);g.stroke()}
+    else{g.beginPath();g.ellipse(x,90,13,18,0,0,TAU);g.fill();g.fillStyle='#fff';g.beginPath();g.arc(x+4,83,5,0,TAU);g.fill();g.fillStyle='#1c1412'}}
+  if(m){g.beginPath();g.ellipse(116,142,23,5+m*4,0,0,TAU);g.fill();g.fillStyle='#e8604c';g.beginPath();g.ellipse(116,144+m*2.500,13,1+m*1.700,0,0,TAU);g.fill()}
+  else{g.beginPath();g.arc(116,124,26,.5,Math.PI-.5);g.stroke()}
+  p.tex.needsUpdate=true;
+}
+const sitAt=(p,i)=>{const[x,z]=seats[i];p.g.position.set(x,-.06,z);p.yaw=p.g.rotation.y=Math.PI;p.sit=true;p.seat=i;p.ready=true;R.shadowMap.needsUpdate=true;p.blob.visible=false;p.legs.forEach(l=>{l.rotation.x=-1.5;l.scale.y=.8})};
+const SHIRTS=['#e8604c','#2d6fb7','#f0a32b','#4f9a52','#7a5bb0','#d63a2f','#2f8f83','#c2558a'],SKINS=['#d9a273','#c98d5e','#b87a4b'],HAIRS={short:'#1d1512',long:'#2a1712',veil:'#a8456e'};
+const byId=new Map(),hash=t=>[...t].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7);
+let teacher,me;
+
+/* ---------- speech bubbles ---------- */
+const says=[];const v3=new T.Vector3();
+function say(p,text,ms=3800,quiet){says.filter(s=>s.p==p).forEach(s=>s.end=0);const el=document.createElement('div');el.className='say';el.textContent=text;$('says').append(el);says.push({p,el,end:now+ms});if(p!=me&&!quiet)p.talkEnd=now+ms}
+
+/* ---------- views ---------- */
+const role=()=>me&&me==teacher?'teacher':'student';
+const VIEWS={teacher:[['eyes','My eyes'],['follow','Follow me'],['face','My face'],['class','From class']],student:[['seat','My seat'],['face','My face'],['front','From board']]};
+let viewT=0,view='join',yaw=.5,pitch=.12,dist=8;
+const cur=new T.Vector3(0,2,6),aim=new T.Vector3(0,1.5,-4);let snap=true;
+const steer=()=>view=='eyes'||view=='follow';
+function setView(v){view=v;viewT=now;yaw=0;pitch=.12;dist=9;
+  const stu=me&&me.sit;
+  if(v=='face'){yaw=stu?Math.PI:0;pitch=stu?.16:.03;dist=stu?2.500:2.700}
+  if(v=='eyes'||v=='follow'){yaw=me.yaw+Math.PI;pitch=v=='eyes'?.1:.16;dist=2.300}
+  if(v=='front'){yaw=Math.PI;pitch=.14;dist=5.5}
+  if(v=='seat'&&me){pitch=.02;yaw=Math.atan2(me.g.position.x+.6,me.g.position.z+6.9)}
+  const n=me&&VIEWS[role()].find(x=>x[0]==v);if(n)$('view').lastElementChild.textContent=n[1];
+}
+$('view').onclick=()=>{const L=VIEWS[role()],i=L.findIndex(x=>x[0]==view);setView(L[(i+1)%L.length][0])};
+function camera(dt){
+  const want=v3,t=new T.Vector3(),pos=new T.Vector3();
+  if(view=='join'){t.set(innerWidth>820?-1.600:0,1.7,-3);yaw=.42;pitch=.14;dist=9}
+  else if(view=='class')t.set(me.g.position.x*.35-.3,1.62,-5.6);
+  else if(view=='front')t.set(-.6,1,-1);
+  else{me.head.getWorldPosition(t);if(view=='face')t.y-=.12}
+  const cp=Math.cos(pitch),d=[Math.sin(yaw)*cp,Math.sin(pitch),Math.cos(yaw)*cp];
+  let near=false;
+  if(view=='follow'){ /* over the shoulder; slides closer when a wall is behind */
+    t.x+=Math.cos(yaw)*.62;t.z-=Math.sin(yaw)*.62;t.y+=.12;t.x=Math.max(-6.6,Math.min(6.6,t.x));t.z=Math.max(-6.6,Math.min(6.6,t.z));
+    let q=dist;for(const [o,e] of [[t.x,d[0]],[t.z,d[2]]])if(Math.abs(e)>.001)q=Math.min(q,((e>0?6.7:-6.7)-o)/e);
+    q=Math.max(.05,q);near=q<.75;pos.set(t.x+d[0]*q,t.y+d[1]*q,t.z+d[2]*q);t.set(pos.x-d[0]*5,pos.y-d[1]*5,pos.z-d[2]*5)}
+  else if(view=='seat'||view=='eyes'){pos.set(t.x,t.y+.12+(view=='seat'?[0,.65,.9][me.seat>>2]:0),t.z);t.set(pos.x-d[0]*5,pos.y-d[1]*5+.35,pos.z-d[2]*5)}
+  else pos.set(t.x+d[0]*dist,t.y+d[1]*dist,t.z+d[2]*dist);
+  pos.x=Math.max(-6.7,Math.min(6.7,pos.x));pos.y=Math.max(.5,Math.min(3.800,pos.y));pos.z=Math.max(-6.700,Math.min(6.700,pos.z));
+  const k=snap||calm||((steer()||view=='seat')&&now-viewT>700)?1:1-Math.exp(-dt*7);snap=false;cur.lerp(pos,k);aim.lerp(t,k);C.position.copy(cur);C.lookAt(aim);
+  for(const b of people)if(b!=me)b.g.visible=!!b.ready&&(view!='follow'||Math.hypot(b.g.position.x-cur.x,b.g.position.z-cur.z)>1.5);
+  if(me)me.g.visible=view!='seat'&&view!='eyes'&&!near;
+  const wide=view=='eyes'?62:view=='seat'||view=='follow'?58:view=='class'?44:46,f=2*Math.atan(Math.tan(wide*Math.PI/360)*Math.max(1,1.45/C.aspect))*180/Math.PI;C.fov=Math.min(80,f);C.updateProjectionMatrix();
+}
+/* drag to look, wheel to zoom, tap the board to write */
+let drag=null;const gl=$('gl');
+gl.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,m:0};gl.setPointerCapture(e.pointerId);document.activeElement?.blur()};
+gl.onpointermove=e=>{if(!drag||view=='join')return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.m+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;yaw-=dx*.005;pitch=Math.max(-.5,Math.min(1.1,pitch+dy*.004))};
+gl.onpointerup=e=>{if(drag&&drag.m<6&&me){const r=new T.Raycaster();r.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2),C);if(proj.visible&&r.intersectObject(pic).length)bigger(true);else if(me==teacher&&r.intersectObject(slab).length)openEdit()}drag=null};
+gl.onpointercancel=()=>drag=null;
+gl.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(1.300,Math.min(11,dist*(1+Math.sign(e.deltaY)*.08)))},{passive:false});
+
+/* ---------- walking ---------- */
+const keys=new Set(),stick={x:0,y:0},typing=e=>/INPUT/.test(e.target.tagName);
+addEventListener('keydown',e=>{if(typing(e)||!me||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();if(e.key=='Escape'&&!$('edit').hidden)return closeEdit();if(e.key=='Escape'&&!$('big').hidden)return bigger(false);if(!$('edit').hidden||!$('big').hidden)return;
+  if(/^arrow|^[wasd]$/.test(k)){keys.add(k);e.preventDefault()}
+  else if(!e.repeat){const b={h:'hand',m:'mic',c:'cam',v:'view',b:'write',t:'chat',p:'share'}[k];if(b&&!$(b).hidden){e.preventDefault();$(b).click()}}});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());
+const pad=$('pad'),knob=pad.firstElementChild,padAt=e=>{const r=pad.getBoundingClientRect();let x=(e.clientX-r.left-56)/40,y=(e.clientY-r.top-56)/40;const l=Math.max(1,Math.hypot(x,y));stick.x=x/l;stick.y=y/l;knob.style.transform=`translate(${stick.x*34}px,${stick.y*34}px)`};
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);padAt(e)};pad.onpointermove=e=>{if(pad.hasPointerCapture(e.pointerId))padAt(e)};pad.onpointerup=pad.onpointercancel=()=>{stick.x=stick.y=0;knob.style.transform=''};
+const free=(x,z)=>Math.abs(x)<6.5&&z>-6.45&&z<6.5&&!(Math.abs(x-4.1)<1.25&&Math.abs(z+5.2)<.7)&&!seats.some(s=>Math.abs(x-s[0])<.95&&z>s[1]-1.2&&z<s[1]+.62);
+function step(p,vx,vz,dt,face){
+  const q=p.g.position,l=Math.hypot(vx,vz);
+  if(l>.05){const s=2.7*dt/Math.max(1,l);if(free(q.x+vx*s,q.z))q.x+=vx*s;if(free(q.x,q.z+vz*s))q.z+=vz*s;p.yaw=Math.atan2(vx,vz);p.idle=0;p.walk+=dt*9;p.moving=true}
+  else{p.moving=false;p.idle=(p.idle||0)+dt;if(p.idle>.5)p.yaw=0}
+  if(face!=null)p.yaw=face;
+  let d=(p.yaw-p.g.rotation.y+Math.PI)%TAU;if(d<0)d+=TAU;p.g.rotation.y+=(d-Math.PI)*Math.min(1,dt*9);
+  const fy=q.z<-4.150?.18:0;q.y+=(fy-q.y)*Math.min(1,dt*14);
+}
+
+/* ---------- live connection ---------- */
+const LK=window.LivekitClient,E=LK?.RoomEvent,Src=LK?.Track.Source;
+let room=null,leaving=false,actx,ana,anaT=null,buf=new Float32Array(512);
+const press=(id,on,txt)=>{$(id).setAttribute('aria-pressed',on);$(id).lastElementChild.textContent=txt};
+const enc=new TextEncoder(),dec=new TextDecoder();
+const send=(o,reliable=true,to)=>{if(room?.state=='connected')room.localParticipant.publishData(enc.encode(JSON.stringify(o)),{reliable,destinationIdentities:to?[to]:undefined}).catch(()=>{})};
+
+/* a video or cartoon face, whichever matches what this person has switched on */
+function showFace(p,track){
+  if(p.track==track)return;
+  if(p.track){p.track.detach(p.vid);p.vid.remove();p.vtex?.dispose();p.vtex=null}
+  p.track=track;p.cv.hidden=!!track;p.faceM.map=p.tex;if(!track){p.vid=null;return}
+  const v=p.vid=track.attach();v.muted=true;v.playsInline=true;p.tile.prepend(v);v.classList.toggle('self',p==me);
+  const fit=()=>{if(p.vid!=v||!v.videoWidth)return;p.vtex?.dispose();const x=p.vtex=new T.VideoTexture(v);x.colorSpace=T.SRGBColorSpace;
+    const a=v.videoWidth/v.videoHeight,f=FW/FH;if(a>f){x.repeat.x=f/a;x.offset.x=(1-f/a)/2}else{x.repeat.y=a/f;x.offset.y=(1-a/f)/2}p.faceM.map=x};
+  v.onresize=v.onloadeddata=fit;fit();
+}
+/* bring one person's picture, sound and shared screen up to date; safe to call at any time */
+function sync(lk){
+  const p=byId.get(lk.identity);if(!p)return;
+  const on=s=>{const u=lk.getTrackPublication(s);return u&&!u.isMuted&&u.track?u.track:null};
+  showFace(p,on(Src.Camera));p.muted=!on(Src.Microphone);p.tile.classList.toggle('mute',p.muted);
+  if(p!=me){const a=on(Src.Microphone);if(a!=p.sound){p.sound?.detach(p.aud);p.aud?.remove();p.sound=a;p.aud=a?a.attach():null;if(a)document.body.append(p.aud)}
+    lk.getTrackPublication(Src.Camera)?.setVideoQuality?.(p==teacher?LK.VideoQuality.HIGH:LK.VideoQuality.LOW)}
+  else{const m=on(Src.Microphone)?.mediaStreamTrack||null;if(m!=anaT){anaT=m;ana=null;if(m){actx=actx||new (window.AudioContext||webkitAudioContext)();actx.resume();ana=actx.createAnalyser();ana.fftSize=512;actx.createMediaStreamSource(new MediaStream([m])).connect(ana)}else me.level=0}
+    press('mic',!!m,m?'Mic on':'Mic off');press('cam',!!p.track,p.track?'Cam on':'Cam off')}
+  if(p==teacher)screenOn(on(Src.ScreenShare));
+}
+/* seats: everyone announces the seat they took; if two pick the same one, whoever came later moves */
+const seatOf=lk=>{const n=parseInt(lk.attributes?.seat,10);return n>=0&&n<seats.length?n:-1};
+function takeSeat(){
+  const used=new Set([...room.remoteParticipants.values()].map(seatOf)),i=[1,2,5,6,0,3,4,7,9,10,8,11].find(i=>!used.has(i))??0;
+  sitAt(me,i);room.localParticipant.setAttributes({seat:String(i)}).catch(()=>{});
+}
+function checkSeat(lk){
+  const p=byId.get(lk.identity);if(!p||p==teacher||p==me)return;
+  const i=seatOf(lk);if(i<0)return;if(p.seat!=i)sitAt(p,i);
+  if(me&&me!=teacher&&me.seat==i){const a=+(room.localParticipant.joinedAt||0),b=+(lk.joinedAt||0);if(a>b||(a==b&&room.localParticipant.identity>lk.identity))takeSeat()}
+}
+function add(lk){
+  const old=byId.get(lk.identity);if(old){if(old.lk==lk)return;remove(old.lk)}const t=lk.identity=='teacher',self=lk==room.localParticipant,h=hash(lk.identity),look=HAIRS[lk.attributes?.look]?lk.attributes.look:'short';
+  const p=person({me:self,name:(lk.name||'Guest').slice(0,18),style:look,hair:HAIRS[look],shirt:t?'#1d6a73':self?'#ffbe2e':SHIRTS[h%SHIRTS.length],skin:SKINS[h%3],sit:!t});
+  p.id=lk.identity;p.lk=lk;p.yaw=0;byId.set(p.id,p);if(self)me=p;
+  if(t){teacher=p;p.ready=true;p.g.position.set(.6,.18,-4.700);p.goal={x:.6,z:-4.7,r:0};if(!self)say(p,'Hello, class!',3000,true)}
+  $('strip')[t?'prepend':'append'](p.tile);if(self&&!t&&teacher)teacher.tile.after(p.tile);
+  $('wait').hidden=!!teacher;sync(lk);checkSeat(lk);hands(lk);
+}
+function remove(lk){
+  const p=byId.get(lk.identity);if(!p||p.lk!=lk)return;byId.delete(lk.identity);showFace(p,null);p.sound?.detach(p.aud);p.aud?.remove();says.forEach(s=>{if(s.p==p)s.end=0});
+  if(p==teacher){teacher=null;screenOn(null);$('wait').hidden=false}
+  if(p==me)me=null;drop(p);if(me)raiseList();R.shadowMap.needsUpdate=true;
+}
+function hear(bytes,lk){
+  let o;try{o=JSON.parse(dec.decode(bytes))}catch(e){return}
+  const p=lk&&byId.get(lk.identity);if(!p||!o||p==me)return;
+  if(o.k=='chat'&&typeof o.v=='string')return post(p,o.v.slice(0,140));
+  if(o.k=='hi'){if(me==teacher){sendBoard(p.id);sendPos(true,p.id)}return}
+  if(p!=teacher)return; /* everything below may only come from the teacher */
+  if(o.k=='pos'&&[o.x,o.z,o.r].every(Number.isFinite))p.goal=o;
+  if(o.k=='call'){const w=byId.get(o.id);if(!w)return;if(w==me){raise(false);toast(me.muted?'The teacher asked you to speak. Turn on your mic.':'The teacher asked you to speak.',7000)}else say(teacher,'Yes, '+w.name+'?',3500,true)}
+  if(o.k=='pen'){let m=marks.find(m=>m.id==o.id);if(!m){m={t:'pen',id:o.id,c:o.c,w:o.w,p:[]};marks.push(m)}m.p.push(...o.p);gotBoard=true;drawBoard()}
+  if(o.k=='board'){if(o.i==0)parts=[];parts[o.i]=o.d;if(o.i==o.n-1&&parts.length==o.n){try{const b=JSON.parse(parts.join(''));marks=b.marks;white=b.white;gotBoard=true;drawBoard()}catch(e){}}}
+}
+let parts=[],gotBoard=false,sent={x:9,z:9,r:9},moving=false,posAt=0;
+function sendPos(force,to){const q=me.g.position,o={k:'pos',x:+q.x.toFixed(2),z:+q.z.toFixed(2),r:+me.g.rotation.y.toFixed(2)};
+  const ch=o.x!=sent.x||o.z!=sent.z||o.r!=sent.r;if(ch||force){send(o,!!force,to);if(!to){sent=o;moving=ch}}else if(moving){moving=false;send(o,true)}}
+/* the whole board, cut into pieces small enough for one message each */
+function sendBoard(to){if(!me||me!=teacher)return;const t=JSON.stringify({marks,white}),n=Math.ceil(t.length/4000);for(let i=0;i<n;i++)send({k:'board',i,n,d:t.slice(i*4000,i*4000+4000)},true,to)}
+
+const why=(e,what)=>e?.name=='NotFoundError'?`No ${what} found on this device.`:e?.name=='NotReadableError'?`Another app is using your ${what}. Close it and try again.`:e?.name=='NotAllowedError'?`Your ${what} is blocked. Click the icon at the left of the address bar, allow it, and try again.`:`Your ${what} could not start. Try again.`;
+async function flip(id,what,f){$(id).disabled=true;try{await f()}catch(e){toast(why(e,what),7000)}$(id).disabled=false;if(room&&me)sync(room.localParticipant)}
+$('mic').onclick=()=>flip('mic','microphone',()=>room.localParticipant.setMicrophoneEnabled(!!me.muted,{echoCancellation:true,noiseSuppression:true,autoGainControl:true}));
+$('cam').onclick=()=>flip('cam','camera',async()=>{const on=!me.track;await room.localParticipant.setCameraEnabled(on,{resolution:{width:640,height:360,frameRate:20},facingMode:'user'});
+  if(on&&me){const back=view;setView('face');toast('This is how the class sees you.');if(back!='face')setTimeout(()=>{if(me&&view=='face')setView(back)},4000)}});
+
+/* ---------- screen sharing ---------- */
+let scr=null,scrV=null,scrT=null;
+const bigger=on=>{if(on&&!scr)return;keys.clear();$('big').hidden=!on;$('bar').hidden=on;$('says').hidden=on;$('stop').hidden=me!=teacher;if(on)$('talk').hidden||chatOpen(false)};
+function screenOn(track){
+  if(track==scr)return;
+  if(scr){scr.detach(scrV);scrV.remove();pic.material.map=null;scrT?.dispose();scr=scrV=scrT=null;proj.visible=false;if(!$('big').hidden)bigger(false)}
+  scr=track;if(me==teacher)press('share',!!track,track?'Sharing':'Share');if(!track)return;
+  const v=scrV=track.attach();v.muted=v.playsInline=true;$('big').prepend(v);
+  const fit=()=>{if(scrV!=v||!v.videoWidth)return;const a=v.videoWidth/v.videoHeight,w=Math.min(4.7,2.62*a);pic.scale.set(w,w/a,1);scrT?.dispose();scrT=new T.VideoTexture(v);scrT.colorSpace=T.SRGBColorSpace;pic.material.map=scrT;pic.material.needsUpdate=true;proj.visible=true};
+  v.onresize=v.onloadeddata=fit;fit();toast(me==teacher?'Your screen is on the projector behind you. Click it to make it bigger.':'The teacher is sharing a screen. Click it to make it bigger.',6000);
+}
+const shareOff=()=>room?.localParticipant.setScreenShareEnabled(false).catch(()=>{});
+$('share').onclick=async()=>{
+  if(scr)return shareOff();
+  if(!navigator.mediaDevices?.getDisplayMedia)return toast('This browser cannot share a screen. Use Chrome or Edge on a computer.',7000);
+  $('share').disabled=true;
+  try{await room.localParticipant.setScreenShareEnabled(true,{audio:false,contentHint:'detail',resolution:{width:1600,height:900,frameRate:8}})}catch(e){toast(e?.name=='NotAllowedError'?'Nothing is shared. Press Share and pick a screen, window or tab.':'Screen sharing could not start. Try again.',6000)}
+  $('share').disabled=false;if(room&&me)sync(room.localParticipant);
+};
+$('small').onclick=()=>bigger(false);$('stop').onclick=shareOff;
+
+/* ---------- chat ---------- */
+let unread=0;
+function line(m){const d=document.createElement('div');if(m.me)d.className='mine';else d.append(Object.assign(document.createElement('b'),{textContent:m.n}));d.append(m.v);$('log').append(d);$('log').scrollTop=1e6}
+function post(p,v){line({n:p.name,v,me:p==me});say(p,v,5000,true);if($('talk').hidden&&p!=me){$('un').textContent=++unread;$('un').hidden=false}}
+function chatOpen(on){$('talk').hidden=!on;document.body.classList.toggle('chatting',on);$('chat').setAttribute('aria-pressed',on);$('chat').setAttribute('aria-expanded',on);if(on){unread=0;$('un').hidden=true;$('log').scrollTop=1e6;keys.clear();$('msg').focus()}}
+$('chat').onclick=()=>chatOpen($('talk').hidden);$('shut').onclick=()=>{chatOpen(false);$('chat').focus()};
+$('msg').onkeydown=e=>{if(e.key=='Escape'){e.stopPropagation();chatOpen(false);e.target.blur()}};
+$('send').onsubmit=e=>{e.preventDefault();const v=$('msg').value.trim();if(!v||!me)return;$('msg').value='';post(me,v);send({k:'chat',v})};
+
+/* ---------- hands ---------- */
+function hands(lk){const p=byId.get(lk.identity);if(!p)return;p.up=lk.attributes?.hand=='1';p.badge.hidden=!p.up;if(p==me)press('hand',p.up,p.up?'Lower':'Hand');raiseList()}
+function raise(on){me.up=on;me.badge.hidden=!on;press('hand',on,on?'Lower':'Hand');room.localParticipant.setAttributes({hand:on?'1':''}).catch(()=>{})}
+function raiseList(){const q=people.filter(x=>x.up&&x!=me);$('hands').hidden=!(me&&me==teacher&&q.length);$('hl').replaceChildren(...q.map(x=>{const b=document.createElement('button');b.append(x.name,Object.assign(document.createElement('small'),{textContent:'Let them speak'}));b.onclick=()=>{b.disabled=true;send({k:'call',id:x.id});say(me,'Yes, '+x.name+'?',3500,true)};return b}))}
+$('hand').onclick=()=>raise(!me.up);
+
+/* ---------- board editor ---------- */
+let tool='pen',ink=0,live=null,penAt=0;
+function sendPen(){penAt=performance.now();const m=live,n=m.sent||0;if(n<m.p.length){for(let i=n;i<m.p.length;i+=400)send({k:'pen',id:m.id,c:m.c,w:m.w,p:m.p.slice(i,i+400)});Object.defineProperty(m,'sent',{value:m.p.length,writable:true,enumerable:false,configurable:true})}}
+$('wrap').prepend(board);
+function tools(){
+  $('tools').innerHTML=inks().map((c,i)=>`<button data-ink="${i}" aria-label="Colour ${i+1}" aria-pressed="${tool!='rub'&&ink==i}" style="background:${c}"></button>`).join('')
+  +[['pen','Draw'],['text','Type'],['rub','Erase']].map(([k,n])=>`<button data-tool="${k}" aria-pressed="${tool==k}">${n}</button>`).join('')
+  +`<button data-do="undo">Undo</button><button data-do="clear">Clear</button><button data-do="flip">${white?'Green board':'Whiteboard'}</button><button data-do="done" id="done">Done</button>`;
+}
+let cleared=null;
+$('tools').onclick=e=>{const d=e.target.dataset;if(d.ink){ink=+d.ink;if(tool=='rub')tool='pen'}if(d.tool)tool=d.tool;
+  if(d.do=='undo'){if(!marks.length&&cleared){marks=cleared;cleared=null}else marks.pop()}if(d.do=='clear'&&marks.length){cleared=marks;marks=[]}if(d.do=='flip')white=!white;if(d.do=='done')return closeEdit();
+  $('txt').hidden=true;tools();drawBoard();keep()};
+const at=e=>{const r=board.getBoundingClientRect();return[Math.round((e.clientX-r.left)/r.width*BW),Math.round((e.clientY-r.top)/r.height*BH)]};
+let tAt;
+board.onpointerdown=e=>{const p=at(e);if(tool=='text'){e.preventDefault();putText();tAt=p;const t=$('txt');t.hidden=false;t.value='';t.style.left=Math.min(p[0]/BW*100,70)+'%';t.style.top=Math.min(p[1]/BH*100,80)+'%';setTimeout(()=>t.focus());return}
+  board.setPointerCapture(e.pointerId);live={t:'pen',id:Math.random().toString(36).slice(2,9),c:tool=='rub'?-1:ink,w:tool=='rub'?60:7,p:[p]};marks.push(live);drawBoard()};
+board.onpointermove=e=>{if(!live)return;for(const q of (e.getCoalescedEvents?.().length?e.getCoalescedEvents():[e])){const a=at(q),z=live.p[live.p.length-1];if(Math.hypot(a[0]-z[0],a[1]-z[1])>2.5)live.p.push(a)}drawBoard();if(performance.now()-penAt>70)sendPen()};
+board.onpointerup=board.onpointercancel=()=>{if(live){sendPen();live=null;keep(false)}};
+function putText(){const t=$('txt');if(!t.hidden&&t.value.trim()){marks.push({t:'text',x:tAt[0],y:tAt[1]+20,s:58,c:ink,v:t.value.trim()});drawBoard();keep()}t.hidden=true}
+$('txt').onkeydown=e=>{if(e.key=='Enter')putText();if(e.key=='Escape'){e.stopPropagation();$('txt').hidden=true}};
+function openEdit(){keys.clear();tools();$('edit').hidden=false;$('bar').hidden=true;$('says').hidden=true;$('toast').hidden=true}
+function closeEdit(){putText();$('edit').hidden=true;$('bar').hidden=false;$('says').hidden=false;}
+$('write').onclick=openEdit;
+
+/* ---------- join and leave ---------- */
+const look=l=>{store.look=l;document.querySelectorAll('#looks button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l==l));save()};
+look(store.look||'short');$('name').value=store.name||'';$('name').oninput=e=>{store.name=e.target.value;save()};
+$('looks').onclick=e=>{const l=e.target.dataset.l;if(l)look(l)};
+const hostKey=()=>code?read(K+':key:'+code,''):'';
+function lobby(){
+  const h=hostKey();$('pwbox').hidden=!!code;$('go').textContent=!code?'Start class':h?'Enter as teacher':'Join class';
+  $('lead').textContent=!code?'Start a class and share the link with your students.':h?'This is your class. You go in as the teacher.':'You’re joining as a student.';
+  $('note').textContent=code?'Your camera and mic start off. The class sees and hears you only when you turn them on.':'Students don’t need a password. They just open the class link.';
+}
+lobby();
+const fail=m=>{$('err').textContent=m;$('err').hidden=!m};
+function drop(p){S.remove(p.g);p.tile.remove();p.tex.dispose();p.faceM.dispose();p.tag.material.map.dispose();p.tag.material.dispose();people.splice(people.indexOf(p),1)}
+$('join').onsubmit=async e=>{
+  e.preventDefault();fail('');const name=$('name').value.trim();if(!name){$('name').focus();return fail('Please type your name.')}
+  if(!LK)return fail('The video library did not load. Check your internet and refresh the page.');
+  $('go').disabled=true;const was=$('go').textContent;$('go').textContent='Connecting…';
+  try{
+    const res=await fetch('/api/class',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code?{do:'join',code,key:hostKey(),name,look:store.look}:{do:'start',password:$('pw').value,name,look:store.look})});
+    const d=await res.json().catch(()=>({error:'The server did not answer properly. Try again.'}));if(!res.ok||d.error)throw Error(d.error);
+    const fresh=!code;code=d.code;if(d.key)write(K+':key:'+code,d.key);if(fresh){history.replaceState(null,'','?c='+code);$('pw').value=''}
+    await enter(d);if(fresh)invite();
+  }catch(x){console.warn(x);if(room){leaving=true;await room.disconnect().catch(()=>{});tidy()}fail(x instanceof TypeError?'Could not reach the server. Check your internet.':x.name=='ConnectionError'?'Could not get into the class. It may be full (12 students), or your internet may be blocking the video connection.':x.message||'Could not connect. Try again.')}
+  $('go').disabled=false;$('go').textContent=was;lobby();
+};
+async function enter(d){
+  leaving=false;gotBoard=false;const b=d.teacher?read(K+':board:'+code,{}):{};marks=b.marks||[];white=!!b.white;drawBoard();
+  const P=LK.VideoPresets;
+  room=new LK.Room({adaptiveStream:false,dynacast:true,publishDefaults:{simulcast:true,videoSimulcastLayers:[P.h180],videoEncoding:{maxBitrate:450000,maxFramerate:20},screenShareEncoding:{maxBitrate:1000000,maxFramerate:8},screenShareSimulcastLayers:[]}});
+  const r=room,up=(_,lk)=>sync(lk),upR=(_,__,lk)=>sync(lk);
+  r.on(E.ParticipantConnected,p=>{add(p);if(me==teacher){sendBoard(p.identity);sendPos(true,p.identity)}}).on(E.ParticipantDisconnected,remove)
+   .on(E.TrackSubscribed,upR).on(E.TrackUnsubscribed,upR).on(E.TrackMuted,up).on(E.TrackUnmuted,up).on(E.LocalTrackPublished,up).on(E.LocalTrackUnpublished,up)
+   .on(E.ParticipantAttributesChanged,(_,lk)=>{checkSeat(lk);hands(lk)})
+   .on(E.DataReceived,hear).on(E.AudioPlaybackStatusChanged,()=>$('sound').hidden=r.canPlaybackAudio)
+   .on(E.Reconnecting,()=>toast('Your internet dropped. Reconnecting…',60000)).on(E.Reconnected,()=>{toast('You’re back in class.');if(me==teacher)sendBoard();else send({k:'hi'})})
+   .on(E.Disconnected,why=>{if(leaving||room!=r)return;tidy();fail(why==LK.DisconnectReason.DUPLICATE_IDENTITY?'You opened this class as the teacher somewhere else.':'You were disconnected from the class. Press the button to go back in.')});
+  await r.connect(d.url,d.token);
+  $('strip').replaceChildren();add(r.localParticipant);[...r.remoteParticipants.values()].forEach(add);
+  const t=me==teacher;if(!t)takeSeat();else sendBoard();
+  $('join').hidden=true;$('ui').hidden=false;$('write').hidden=$('share').hidden=$('invite').hidden=!t;pad.hidden=!t;$('wait').hidden=!!teacher;setView(t?'eyes':'seat');
+  if(!t){const ask=n=>{if(room==r&&!gotBoard&&n){send({k:'hi'});setTimeout(ask,2500,n-1)}};ask(4)}
+  r.startAudio().catch(()=>{});$('sound').hidden=r.canPlaybackAudio;
+  toast(t?matchMedia('(pointer:coarse)').matches?'Use the round pad to walk. Drag to look around. Tap the board to write.':'W A S D to walk. Drag the mouse or use the left and right arrows to turn. Turn around and click the board to write.':'You have a seat. Drag to look around. Press Hand to ask a question.',7000);
+}
+function tidy(){
+  const r=room;room=null;if(!$('edit').hidden){$('edit').hidden=true;$('bar').hidden=false;$('says').hidden=false}$('txt').hidden=true;live=null;
+  [...byId.values()].forEach(p=>remove(p.lk));screenOn(null);chatOpen(false);$('log').querySelectorAll('div').forEach(d=>d.remove());unread=0;$('un').hidden=true;anaT=ana=null;
+  for(const i of['toast','hands','ui','link','sound'])$(i).hidden=true;$('join').hidden=false;marks=[];white=false;drawBoard();lobby();setView('join');r?.removeAllListeners();
+}
+$('leave').onclick=async()=>{leaving=true;const r=room;tidy();fail('');await r?.disconnect()};
+$('sound').onclick=()=>room?.startAudio();
+function invite(){$('url').value=location.origin+location.pathname+'?c='+code;$('link').hidden=false;$('toast').hidden=true;$('url').select()}
+$('invite').onclick=()=>$('link').hidden?invite():$('link').hidden=true;$('hide').onclick=()=>$('link').hidden=true;
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('url').value);toast('Link copied. Send it to your students.');$('link').hidden=true}catch(e){$('url').select();toast('Press Ctrl+C to copy the link.')}};
+
+/* ---------- each frame ---------- */
+let now=0,last=0,slow=0,frames=0;
+function tick(dt){
+  now+=dt*1000;
+  const D=new Date();hr.rotation.z=-(D.getHours()%12+D.getMinutes()/60)/12*TAU;mn.rotation.z=-D.getMinutes()/60*TAU;
+  if(!calm)fans.forEach(f=>f.rotation.y+=dt*5);
+  if(me&&me==teacher&&$('edit').hidden){
+    const G=steer(),turn=keys.has('arrowright')-keys.has('arrowleft');if(G)yaw-=turn*dt*2;
+    let x=keys.has('d')-keys.has('a')+(G?0:turn)+stick.x,z=(keys.has('s')||keys.has('arrowdown'))-(keys.has('w')||keys.has('arrowup'))+stick.y;
+    const s=Math.sin(yaw),c=Math.cos(yaw);step(me,x*c+z*s,z*c-x*s,dt,G?yaw+Math.PI:null);
+    if(now>posAt){posAt=now+100;sendPos()}
+  }else if(teacher&&teacher!=me){
+    const q=teacher.g.position,o=teacher.goal,dx=o.x-q.x,dz=o.z-q.z,k=1-Math.exp(-dt*9);q.x+=dx*k;q.z+=dz*k;q.y+=((q.z<-4.150?.18:0)-q.y)*Math.min(1,dt*14);
+    let d=(o.r-teacher.g.rotation.y+Math.PI)%TAU;if(d<0)d+=TAU;teacher.g.rotation.y+=(d-Math.PI)*k;teacher.moving=Math.hypot(dx,dz)>.04;if(teacher.moving)teacher.walk+=dt*9;
+  }
+  for(const p of people){
+    p.nb??=now+Math.random()*4000;if(now>p.nb){p.blink=p.blink?0:1;p.nb=now+(p.blink?130:2200+Math.random()*3000)}
+    if(p==me){if(ana){ana.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const l=Math.min(1,Math.max(0,Math.sqrt(s/512)-.012)*9);me.level+=(l-me.level)*(l>me.level?.7:.25)}}
+    else p.level=!p.muted&&room?.remoteParticipants.get(p.id)?.isSpeaking?.35+.4*Math.sin(now/70)+.25*Math.sin(now/113):0;
+    if(p.level<0)p.level=0;const tk=p.level>.12;if(tk)p.lit=now+350;p.tile.classList.toggle('talk',now<(p.lit||0));
+    if(!p.track)drawFace(p);
+    const w=p.moving?Math.sin(p.walk)*.65:0;if(!p.sit){p.legs[0].rotation.x=w;p.legs[1].rotation.x=-w}
+    const rest=p.sit?-1:0,k=Math.min(1,dt*10),A=p.arms;
+    A[0].rotation.x+=((p.sit?rest:-w)-A[0].rotation.x)*k;A[1].rotation.x+=((p.up?-Math.PI:p.sit?rest:w)-A[1].rotation.x)*k;A[1].rotation.z+=((p.up?.6:.1)-A[1].rotation.z)*k;A[1].scale.y+=((p.up?1.45:1)-A[1].scale.y)*k;A[0].rotation.z=-.1;
+    if(!calm)p.head.rotation.z=Math.sin(now/900+p.g.position.x)*.03;
+  }
+  camera(dt);C.updateMatrixWorld();
+  for(let i=says.length;i--;){const s=says[i];if(now>s.end){s.el.remove();says.splice(i,1);continue}s.el.hidden=s.p==me&&!me.g.visible;s.p.head.getWorldPosition(v3);v3.y+=.75;v3.project(C);const r=s.el.offsetWidth,off=v3.z>1;let x=(v3.x+1)/2*innerWidth-r/2,y=(1-v3.y)/2*innerHeight-s.el.offsetHeight;if(off){x=12;y=104}if(!$('hands').hidden&&y<240)x=Math.min(x,innerWidth-r-240);s.el.style.transform=`translate(${Math.max(8,Math.min(innerWidth-r-8,x))}px,${Math.max(104,Math.min(innerHeight-170,y))}px)`}
+}
+/* 30 frames a second is plenty here and kinder to a laptop without a graphics card */
+function loop(t){requestAnimationFrame(loop);const d=t-last;if(d<(drag||me?.moving||keys.size?15:30))return;last=t;tick(Math.min(.1,d/1000));if($('edit').hidden&&$('big').hidden)R.render(S,C);
+  if(++frames>40&&ratio>.8&&$('edit').hidden){slow=slow*.95+(d>55&&d<400?1:0)*.05;if(slow>.7){ratio=Math.max(.8,ratio-.25);slow=0;frames=0;size()}}}
+drawBoard();setView('join');R.shadowMap.needsUpdate=true;
+document.fonts?.load('700 34px "Baloo Da 2"').then(()=>document.fonts.load('500 60px "Baloo Da 2"')).then(()=>{people.forEach(p=>p.label());drawBoard()}).catch(()=>{});
+if(!window.__still)requestAnimationFrame(loop);else window.__s=()=>({people:people.map(p=>({n:p.name,seat:p.seat,vid:!!p.vtex,lvl:+p.level.toFixed(2),up:p.up,muted:p.muted,x:+p.g.position.x.toFixed(1),z:+p.g.position.z.toFixed(1)})),marks:marks.length,pts:marks.reduce((a,m)=>a+(m.p?.length||0),0),proj:proj.visible,view,lk:room}),window.__f=(n,dt=.05)=>{while(n--)tick(dt);R.render(S,C)};
+}
+}
+</script></body></html>
