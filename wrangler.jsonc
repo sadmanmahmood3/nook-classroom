@@ -1,0 +1,10 @@
+{
+  // Tells Cloudflare how to run this site. No secrets belong in this file.
+  "name": "nook-classroom",
+  "main": "worker.js",
+  "compatibility_date": "2025-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "vars": { "LIVEKIT_URL": "wss://nook-classroom-7ng97ci5.livekit.cloud" },
+  // keep the settings typed into the Cloudflare dashboard when a new version goes out
+  "keep_vars": true
+}
