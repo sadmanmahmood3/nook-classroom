@@ -3,7 +3,7 @@
 A live 3D classroom in the browser. A teacher shares a link; students join as characters, sit at desks and talk. Up to 40 students per class.
 
 **In class:** voice with characters whose mouths move, 8 expressions, looking around the room, live board, screen sharing on a projector, a full-size board view, chat, raise hand, a class wall everyone can write on, a notice board, mute and remove, recording.
-**Quizzes:** multiple choice, written by hand or read from a PDF, Word (.docx) or text file; live answers, automatic marking, results per student and per question, download for Excel.
+**Quizzes:** multiple choice, written by hand or read from a PDF, Word (.docx) or text file; pictures, a drawing pad with graph paper, maths symbols; live answers, automatic marking, results per student and per question, download for Excel.
 
 ## How it is built
 
@@ -15,12 +15,13 @@ A live 3D classroom in the browser. A teacher shares a link; students join as ch
 | `public/js/board.js` | Board, class wall, notice board, full-size view |
 | `public/js/live.js` | The live connection (LiveKit): people, voice, messages, chat |
 | `public/js/quiz.js`, `import.js` | Quizzes, and reading questions from files |
+| `public/js/pics.js` | Pictures in quizzes, and the drawing pad |
 | `public/js/record.js` | Recording to the teacher's computer |
 | `public/js/main.js`, `util.js` | Camera, keyboard, join screen; small helpers |
 | `functions/api/class.js` | Server: checks who may come in, saves class data, mutes and removes |
 | `worker.js`, `wrangler.jsonc` | Tell Cloudflare how to run it, and the storage for each class |
 
-**What is stored:** each class has its own storage on Cloudflare (a Durable Object) holding the notice, the class wall, quizzes and quiz results. It is deleted after 6 months without use. The board is kept in the teacher's browser. Recordings go straight to the teacher's computer. Voices are never stored by this site.
+**What is stored:** each class has its own storage on Cloudflare (a Durable Object) holding the notice, the class wall, quizzes with their pictures, and quiz results. It is deleted after 6 months without use. The board is kept in the teacher's browser. Recordings go straight to the teacher's computer. Voices are never stored by this site.
 
 ## Settings
 

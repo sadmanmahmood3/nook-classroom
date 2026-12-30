@@ -108,7 +108,20 @@ export async function onRequestPost({ request, env }) {
     return reply({ code, url: env.LIVEKIT_URL, token: await pass(env, code, identity, name, look), teacher, saved });
   }
 
+  // one quiz picture; its id is random, so students only learn it when the question is shown
+  const picId = /^[a-z0-9]{8,16}$/.test(q.id) ? 'pic:' + q.id : null;
+  if (q.do === 'pic') {
+    const pic = picId && unpack(await store.read([picId]))[picId];
+    return pic ? reply({ pic }) : reply({ error: 'Picture not found.' }, 404);
+  }
+
   if (!teacher) return reply({ error: 'Only the teacher can do that.' }, 403);
+
+  if (q.do === 'savepic') {
+    if (!picId || (q.pic !== null && !(typeof q.pic === 'string' && q.pic.length < 400000 && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(q.pic)))) return reply({ error: 'That picture cannot be saved.' }, 400);
+    await store.write(picId, q.pic === null ? null : JSON.stringify(q.pic));
+    return reply({ ok: true });
+  }
 
   if (q.do === 'save') {
     if (!SAVE.includes(q.part)) return reply({ error: 'Bad request.' }, 400);

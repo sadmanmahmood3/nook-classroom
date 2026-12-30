@@ -7,7 +7,7 @@ async function fileText(file) {
   if (file.size > 20e6) throw Error('That file is over 20 MB. Try a smaller one.');
   if (ext == 'txt') return file.text();
   if (ext == 'doc') throw Error('This is an old Word file. In Word, use Save As and choose .docx, then try again.');
-  if (ext == 'docx') { await loadLib(LIBS.docx); const { value } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }); return wordLines(value) }
+  if (ext == 'docx') { await loadLib(LIBS.docx); docPics.length = 0; const { value } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }); return wordLines(value) }
   if (ext == 'pdf') {
     await loadLib(LIBS.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc = LIBS.pdf.replace('pdf.min', 'pdf.worker.min');
     const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, out = [];
@@ -20,9 +20,16 @@ async function fileText(file) {
   }
   throw Error('Use a PDF, a Word file (.docx) or a text file.');
 }
+// pictures inside a Word file: each leaves a marker like [[pic3]] in the text, and is saved with the question or option it lands in
+const docPics = [];
+async function attachPics(qs) {
+  let lost = 0; const take = async t => { const m = /\[\[pic(\d+)\]\]/.exec(t); if (!m) return [t, null]; let id = null; try { id = await savePic(await (await fetch(docPics[+m[1]])).blob()) } catch (e) { lost++ } return [t.replace(/\s*\[\[pic\d+\]\]\s*/g, ' ').trim(), id] };
+  for (const q of qs) { [q.q, q.p] = await take(q.q); q.op = []; for (let k = 0; k < q.o.length; k++) [q.o[k], q.op[k]] = await take(q.o[k]) } return lost;
+}
 // Word's automatic numbering is not part of the text, so rebuild it: outer items are questions, inner items are options
 function wordLines(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html'), out = []; let q = 0;
+  doc.querySelectorAll('img').forEach(i => i.replaceWith(` [[pic${docPics.push(i.getAttribute('src')) - 1}]] `)); // keep each picture's place in the text
   const own = li => { const c = li.cloneNode(true); c.querySelectorAll('ol,ul').forEach(x => x.remove()); return c.textContent.trim() }, bold = e => { const b = [...e.querySelectorAll('strong')].map(x => x.textContent).join('').trim(); return b && b == e.textContent.trim() };
   const letter = i => String.fromCharCode(97 + i);
   for (const e of doc.body.children) {
